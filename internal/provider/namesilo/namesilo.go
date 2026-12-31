@@ -152,11 +152,51 @@ type apiReply struct {
 }
 
 type xmlDSRecord struct {
-	Digest     string  `xml:"digest"`
-	DigestType uint8   `xml:"digest_type"`
-	Algorithm  uint8   `xml:"algorithm"`
-	Alg        uint8   `xml:"alg"`
-	KeyTag     *uint16 `xml:"key_tag"`
+	// Child elements
+	Digest      string  `xml:"digest"`
+	DigestType  uint8   `xml:"digest_type"`
+	DigestTypeC uint8   `xml:"digestType"`
+	Algorithm   uint8   `xml:"algorithm"`
+	Alg         uint8   `xml:"alg"`
+	KeyTag      *uint16 `xml:"key_tag"`
+	KeyTagC     *uint16 `xml:"keyTag"`
+
+	// XML attributes (NameSilo API v1 returns attributes on <ds_record .../>)
+	AttrDigest      string  `xml:"digest,attr"`
+	AttrDigestType  uint8   `xml:"digest_type,attr"`
+	AttrDigestTypeC uint8   `xml:"digestType,attr"`
+	AttrAlgorithm   uint8   `xml:"algorithm,attr"`
+	AttrAlg         uint8   `xml:"alg,attr"`
+	AttrKeyTag      *uint16 `xml:"key_tag,attr"`
+	AttrKeyTagC     *uint16 `xml:"keyTag,attr"`
+}
+
+func (r xmlDSRecord) fields() (keyTag *uint16, alg uint8, digestType uint8, digest string) {
+	for _, kt := range []*uint16{r.KeyTag, r.KeyTagC, r.AttrKeyTag, r.AttrKeyTagC} {
+		if kt != nil {
+			keyTag = kt
+			break
+		}
+	}
+	for _, a := range []uint8{r.Algorithm, r.Alg, r.AttrAlgorithm, r.AttrAlg} {
+		if a != 0 {
+			alg = a
+			break
+		}
+	}
+	for _, dt := range []uint8{r.DigestType, r.DigestTypeC, r.AttrDigestType, r.AttrDigestTypeC} {
+		if dt != 0 {
+			digestType = dt
+			break
+		}
+	}
+	for _, d := range []string{r.Digest, r.AttrDigest} {
+		if s := strings.ToUpper(strings.TrimSpace(d)); s != "" {
+			digest = s
+			break
+		}
+	}
+	return keyTag, alg, digestType, digest
 }
 
 // ListDS returns all DS records registered at NameSilo for domain.
@@ -172,25 +212,21 @@ func (c *Client) ListDS(ctx context.Context, domain string) ([]provider.DSRecord
 	seen := make(map[provider.DSKey]struct{}, len(raw))
 	out := make([]provider.DSRecord, 0, len(raw))
 	for i, r := range raw {
-		alg := r.Algorithm
-		if alg == 0 {
-			alg = r.Alg
-		}
-		digest := strings.ToUpper(strings.TrimSpace(r.Digest))
-		if r.KeyTag == nil || alg == 0 || r.DigestType == 0 || digest == "" {
-			return nil, fmt.Errorf("namesilo dnsSecListRecords(%s): malformed ds_record[%d] (missing required fields)", normalizeDomain(domain), i)
+		keyTag, alg, digestType, digest := r.fields()
+		if keyTag == nil || alg == 0 || digestType == 0 || digest == "" {
+			return nil, fmt.Errorf("namesilo dnsSecListRecords(%s): malformed ds_record[%d] (keyTagPresent=%t alg=%d digestType=%d digestLen=%d)", normalizeDomain(domain), i, keyTag != nil, alg, digestType, len(digest))
 		}
 		decoded, err := hex.DecodeString(digest)
 		if err != nil {
 			return nil, fmt.Errorf("namesilo dnsSecListRecords(%s): malformed ds_record[%d] digest: %w", normalizeDomain(domain), i, err)
 		}
-		if expectedLen := expectedDigestLen(r.DigestType); expectedLen > 0 && len(decoded) != expectedLen {
-			return nil, fmt.Errorf("namesilo dnsSecListRecords(%s): malformed ds_record[%d] digest length %d for digestType %d (want %d)", normalizeDomain(domain), i, len(decoded), r.DigestType, expectedLen)
+		if expectedLen := expectedDigestLen(digestType); expectedLen > 0 && len(decoded) != expectedLen {
+			return nil, fmt.Errorf("namesilo dnsSecListRecords(%s): malformed ds_record[%d] digest length %d for digestType %d (want %d)", normalizeDomain(domain), i, len(decoded), digestType, expectedLen)
 		}
 		rec := provider.DSRecord{
-			KeyTag:     *r.KeyTag,
+			KeyTag:     *keyTag,
 			Algorithm:  alg,
-			DigestType: r.DigestType,
+			DigestType: digestType,
 			Digest:     digest,
 		}
 		if _, dup := seen[rec.Key()]; dup {

@@ -109,6 +109,25 @@ func TestClientListAddDelete(t *testing.T) {
 func TestListDSXMLVariantsAndErrors(t *testing.T) {
 	t.Setenv("TEST_NS_KEY", "top-secret+key/123")
 
+	t.Run("xml attributes format", func(t *testing.T) {
+		sha256Hex := strings.Repeat("cd", 32)
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`<namesilo><reply><code>300</code><detail>success</detail>
+<ds_record digest="` + sha256Hex + `" digest_type="2" algorithm="13" key_tag="4242"/>
+</reply></namesilo>`))
+		}))
+		defer srv.Close()
+
+		client := newTestClient(t, srv, Config{APIKeyEnv: "TEST_NS_KEY"})
+		list, err := client.ListDS(context.Background(), "example.com")
+		if err != nil {
+			t.Fatalf("ListDS: %v", err)
+		}
+		if len(list) != 1 || list[0].KeyTag != 4242 || list[0].Algorithm != 13 || list[0].DigestType != 2 || list[0].Digest != strings.ToUpper(sha256Hex) {
+			t.Fatalf("unexpected list: %+v", list)
+		}
+	})
+
 	t.Run("wrapped ds_records with alg tag and dedup", func(t *testing.T) {
 		sha256Hex := strings.Repeat("ab", 32)
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
