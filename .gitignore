@@ -1,0 +1,7 @@
+/ds-updater
+/dist/
+/.direnv/
+/result
+/result-*
+*.test
+*.out
